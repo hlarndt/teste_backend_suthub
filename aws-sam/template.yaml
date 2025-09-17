@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Backend Test - Serverless (API Gateway + Lambda + SQS + DynamoDB)
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 256
+
+Parameters:
+  BasicAuthUser:
+    Type: String
+    Default: admin
+  BasicAuthPass:
+    Type: String
+    Default: admin123
+
+Resources:
+  AgeGroupsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      TableName: AgeGroups
+
+  EnrollmentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: cpf
+          AttributeType: S
+      KeySchema:
+        - AttributeName: cpf
+          KeyType: HASH
+      TableName: Enrollments
+
+  EnrollmentQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: EnrollmentQueue
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/api_lambda/
+      Handler: app.handler
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /{proxy+}
+            Method: ANY
+      Environment:
+        Variables:
+          BASIC_AUTH_USER: !Ref BasicAuthUser
+          BASIC_AUTH_PASS: !Ref BasicAuthPass
+          DDB_TABLE_AGE_GROUPS: !Ref AgeGroupsTable
+          DDB_TABLE_ENROLLMENTS: !Ref EnrollmentsTable
+          SQS_QUEUE_URL: !Ref EnrollmentQueue
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AgeGroupsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref EnrollmentsTable
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt EnrollmentQueue.QueueName
+
+  ProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/processor_lambda/
+      Handler: app.handler
+      Events:
+        SQSTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt EnrollmentQueue.Arn
+            BatchSize: 1
+      Environment:
+        Variables:
+          DDB_TABLE_AGE_GROUPS: !Ref AgeGroupsTable
+          DDB_TABLE_ENROLLMENTS: !Ref EnrollmentsTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AgeGroupsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref EnrollmentsTable
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+  QueueUrl:
+    Description: SQS Queue URL
+    Value: !Ref EnrollmentQueue
+  AgeGroupsTableName:
+    Value: !Ref AgeGroupsTable
+  EnrollmentsTableName:
+    Value: !Ref EnrollmentsTable
